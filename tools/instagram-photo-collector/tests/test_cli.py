@@ -176,6 +176,49 @@ def test_a_14_empty_account_fails(tmp_path: Path) -> None:
     assert "account" in stderr.lower()
 
 
+def test_a_15_verbose_flag_is_accepted(tmp_path: Path) -> None:
+    code, _, _, collector = _run_cli([*_valid_args(tmp_path), "--verbose"])
+
+    assert code == 0
+    assert collector.calls == [_Call("jormal", "original")]
+
+
+def test_a_16_default_collector_sends_progress_to_stderr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import instagram_photo_collector.cli as cli
+    from instagram_photo_collector.models import RunSummary
+
+    captured: dict[str, object] = {}
+
+    class FakeInstagramPhotoCollector:
+        def __init__(self, *, logger, verbose: bool) -> None:
+            captured["logger"] = logger
+            captured["verbose"] = verbose
+
+        def run(self, request):
+            captured["account"] = request.account
+            captured["logger"]("fake progress")
+            return RunSummary(fetched_posts=1, saved_photos=1)
+
+    monkeypatch.setattr(cli, "InstagramPhotoCollector", FakeInstagramPhotoCollector)
+    stdout = StringIO()
+    stderr = StringIO()
+
+    code = cli.main(
+        [*_valid_args(tmp_path), "--verbose"],
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+    assert code == 0
+    assert captured["account"] == "jormal"
+    assert captured["verbose"] is True
+    assert "progress: fake progress" in stderr.getvalue()
+    assert "saved   1 photos" in stdout.getvalue()
+
+
 def test_i_02_dispatcher_help_outputs_tool_usage() -> None:
     import subprocess
 
@@ -191,3 +234,4 @@ def test_i_02_dispatcher_help_outputs_tool_usage() -> None:
 
     assert result.returncode == 0
     assert "--account" in result.stdout
+    assert "--verbose" in result.stdout

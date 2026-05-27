@@ -10,7 +10,11 @@
 
 ## Concepts
 
-_아직 항목이 없습니다._
+- [도구별 `.env` 인증 정보](kb/concepts/per-tool-env-credentials.md) - 도구 디렉터리의 `.env` 와 셸 환경 변수 우선순위를 사용하는 인증 정보 패턴.
+- [ISO 8601 타임존 필수 입력](kb/concepts/iso8601-with-required-timezone.md) - 사용자 입력 시각에 타임존을 반드시 요구하고 내부 비교를 UTC 로 통일하는 규칙.
+- [기간 범위 양끝 포함 정책](kb/concepts/closed-time-range-policy.md) - `from`, `to` 경계 시각의 게시물을 모두 포함하는 기간 해석 정책.
+- [시간순 정렬 가능한 파일명](kb/concepts/chronologically-sortable-filenames.md) - UTC 타임스탬프 접두 파일명으로 사전식 정렬과 시간순 정렬을 일치시키는 패턴.
+- [멱등 파일 쓰기](kb/concepts/idempotent-file-writes.md) - 동일 경로가 이미 있으면 덮어쓰지 않고 건너뛰는 저장 정책.
 
 ## Decisions
 

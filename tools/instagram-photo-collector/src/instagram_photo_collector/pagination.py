@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 
 from instagram_photo_collector.models import (
@@ -125,12 +126,14 @@ def scan_media(
     quality: str,
     *,
     page_size: int = 33,
+    logger: Callable[[str], None] | None = None,
 ) -> ScanResult:
     end_cursor = ""
     candidates: list[DownloadCandidate] = []
     warnings: list[str] = []
     posts_in_range = 0
     skipped_videos = 0
+    page_number = 0
 
     while True:
         page, next_cursor = client.user_medias_paginated(
@@ -138,6 +141,7 @@ def scan_media(
             amount=page_size,
             end_cursor=end_cursor,
         )
+        page_number += 1
         saw_older = False
         for media in page:
             taken_at = _taken_at(media)
@@ -153,7 +157,17 @@ def scan_media(
             media_candidates, media_videos = _extract_candidates(media, quality)
             candidates.extend(media_candidates)
             skipped_videos += media_videos
+        if logger is not None:
+            logger(
+                f"scanned page {page_number}: {len(page)} posts, "
+                f"{posts_in_range} in range, {len(candidates)} photos queued",
+            )
         if saw_older or not next_cursor:
+            if logger is not None and saw_older:
+                logger(
+                    f"stopped after page {page_number}: "
+                    "reached posts older than --from",
+                )
             break
         end_cursor = next_cursor
 

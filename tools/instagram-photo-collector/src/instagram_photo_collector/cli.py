@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, TextIO
 
+from instagram_photo_collector.collector import InstagramPhotoCollector
 from instagram_photo_collector.models import CollectionRequest, RunSummary
 
 QUALITY_CHOICES = ("original", "low")
@@ -60,12 +61,31 @@ def build_parser() -> argparse.ArgumentParser:
         default="original",
         help="Photo quality to select from observed media versions.",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Print per-file download progress.",
+    )
     return parser
 
 
-class _NotImplementedCollector:
+def _make_progress_logger(stream: TextIO) -> Callable[[str], None]:
+    def log(message: str) -> None:
+        print(f"progress: {message}", file=stream, flush=True)
+
+    return log
+
+
+class _DefaultCollector:
+    def __init__(self, *, logger: Callable[[str], None], verbose: bool) -> None:
+        self._logger = logger
+        self._verbose = verbose
+
     def run(self, request: CollectionRequest) -> RunSummary:
-        raise NotImplementedError("collector orchestration is not implemented yet")
+        return InstagramPhotoCollector(
+            logger=self._logger,
+            verbose=self._verbose,
+        ).run(request)
 
 
 def _format_summary(request: CollectionRequest, summary: RunSummary) -> str:
@@ -133,7 +153,13 @@ def main(
         out_dir=out_dir,
         quality=args.quality,
     )
-    collector = (collector_factory or _NotImplementedCollector)()
+    if collector_factory is None:
+        collector = _DefaultCollector(
+            logger=_make_progress_logger(stderr),
+            verbose=args.verbose,
+        )
+    else:
+        collector = collector_factory()
     try:
         summary = collector.run(request)
     except Exception as exc:
