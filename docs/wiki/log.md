@@ -13,3 +13,8 @@
 ## [2026-05-27] ingest | 인스타그램 사진 수집기 골격
 
 - `entities/instagram-photo-collector.md` 를 추가해 도구 목적과 초기 CLI 계약을 기록했다.
+
+## [2026-05-27] ingest | 인스타그램 클라이언트와 초기 결정
+
+- `entities/instagrapi.md` 를 추가해 도구가 의존하는 `instagrapi` 사용 범위와 사전 데모 관찰 사항을 기록했다.
+- 클라이언트, 인증 정보 로딩, 기간 경계, 비디오 처리 결정 페이지를 추가했다.
