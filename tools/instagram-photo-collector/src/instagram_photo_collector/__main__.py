@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import sys
+
+from instagram_photo_collector.cli import main as cli_main
+
 
 def main() -> int:
-    raise NotImplementedError("instagram-photo-collector is not implemented yet")
+    return cli_main(sys.argv[1:])
 
 
 if __name__ == "__main__":

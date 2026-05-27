@@ -36,8 +36,9 @@ def test_f_02_lexical_sort_matches_time_sort() -> None:
 
 
 def test_f_03_existing_file_is_skipped_without_overwrite(tmp_path: Path) -> None:
-    from instagram_photo_collector.models import DownloadCandidate
     from instagram_photo_collector.storage import save_content
+
+    from instagram_photo_collector.models import DownloadCandidate
 
     candidate = DownloadCandidate(_dt(1), "same", 0, "https://image")
     path = tmp_path / "20260501T123005Z_same_00.jpg"
@@ -54,6 +55,7 @@ def test_f_04_disk_write_failure_raises_storage_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import instagram_photo_collector.storage as storage
+
     from instagram_photo_collector.models import DownloadCandidate
 
     def fail_write(*args, **kwargs):
@@ -67,8 +69,9 @@ def test_f_04_disk_write_failure_raises_storage_error(
 
 
 def test_f_05_same_shortcode_and_index_is_idempotent(tmp_path: Path) -> None:
-    from instagram_photo_collector.models import DownloadCandidate
     from instagram_photo_collector.storage import save_content
+
+    from instagram_photo_collector.models import DownloadCandidate
 
     candidate = DownloadCandidate(_dt(1), "same", 0, "https://image")
 
@@ -101,8 +104,9 @@ def test_f_06_extension_uses_content_type_before_url(
 
 @responses.activate
 def test_f_07_cdn_image_download_saves_non_empty_file(tmp_path: Path) -> None:
-    from instagram_photo_collector.models import DownloadCandidate
     from instagram_photo_collector.storage import download_candidate
+
+    from instagram_photo_collector.models import DownloadCandidate
 
     responses.add(
         responses.GET,
@@ -119,8 +123,9 @@ def test_f_07_cdn_image_download_saves_non_empty_file(tmp_path: Path) -> None:
 
 
 def test_g_01_original_selects_largest_area_url() -> None:
-    from instagram_photo_collector.models import MediaVersion
     from instagram_photo_collector.quality import select_url
+
+    from instagram_photo_collector.models import MediaVersion
 
     versions = [
         MediaVersion("https://small", 100, 100),
@@ -131,8 +136,9 @@ def test_g_01_original_selects_largest_area_url() -> None:
 
 
 def test_g_02_low_selects_smallest_area_url() -> None:
-    from instagram_photo_collector.models import MediaVersion
     from instagram_photo_collector.quality import select_url
+
+    from instagram_photo_collector.models import MediaVersion
 
     versions = [
         MediaVersion("https://large", 200, 200),
@@ -143,8 +149,9 @@ def test_g_02_low_selects_smallest_area_url() -> None:
 
 
 def test_g_03_single_version_is_used_for_original_and_low() -> None:
-    from instagram_photo_collector.models import MediaVersion
     from instagram_photo_collector.quality import select_url
+
+    from instagram_photo_collector.models import MediaVersion
 
     versions = [MediaVersion("https://only", 100, 100)]
 
@@ -202,8 +209,9 @@ def test_h_03_rate_limit_is_not_retried() -> None:
 
 def test_h_04_partial_failure_preserves_successes_and_errors() -> None:
     from instagram_photo_collector.errors import PartialFailureError
-    from instagram_photo_collector.models import DownloadCandidate
     from instagram_photo_collector.orchestrator import download_all
+
+    from instagram_photo_collector.models import DownloadCandidate
 
     candidates = [
         DownloadCandidate(_dt(1), "ok", 0, "https://ok"),
