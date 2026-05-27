@@ -10,7 +10,7 @@ import pytest
 def test_b_01_missing_env_and_shell_values_fails(tmp_path: Path) -> None:
     from instagram_photo_collector.config import ConfigError, load_credentials
 
-    with pytest.raises(ConfigError, match="IG_USERNAME.*IG_PASSWORD"):
+    with pytest.raises(ConfigError, match=r"IG_USERNAME.*IG_PASSWORD"):
         load_credentials(tmp_path / ".env", environ={})
 
 
@@ -28,7 +28,10 @@ def test_b_03_world_readable_env_warns_but_continues(tmp_path: Path) -> None:
     from instagram_photo_collector.config import load_credentials
 
     env_file = tmp_path / ".env"
-    env_file.write_text("IG_USERNAME=file-user\nIG_PASSWORD=file-pass\n", encoding="utf-8")
+    env_file.write_text(
+        "IG_USERNAME=file-user\nIG_PASSWORD=file-pass\n",
+        encoding="utf-8",
+    )
     env_file.chmod(0o644)
     stderr = StringIO()
 
@@ -42,7 +45,10 @@ def test_b_04_shell_environment_overrides_env_file(tmp_path: Path) -> None:
     from instagram_photo_collector.config import load_credentials
 
     env_file = tmp_path / ".env"
-    env_file.write_text("IG_USERNAME=file-user\nIG_PASSWORD=file-pass\n", encoding="utf-8")
+    env_file.write_text(
+        "IG_USERNAME=file-user\nIG_PASSWORD=file-pass\n",
+        encoding="utf-8",
+    )
 
     credentials = load_credentials(
         env_file,
@@ -53,15 +59,15 @@ def test_b_04_shell_environment_overrides_env_file(tmp_path: Path) -> None:
     assert credentials.password == "shell-pass"
 
 
-class _SessionExpired(Exception):
+class _SessionExpiredError(Exception):
     pass
 
 
-class _TwoFactorRequired(Exception):
+class _TwoFactorRequiredError(Exception):
     pass
 
 
-class _BadLogin(Exception):
+class _BadLoginError(Exception):
     pass
 
 
@@ -112,7 +118,7 @@ def test_b_06_expired_cached_session_relogs_and_saves(tmp_path: Path) -> None:
 
     session_path = tmp_path / "session.json"
     session_path.write_text("{}", encoding="utf-8")
-    client = _FakeClient(validate_error=_SessionExpired("expired"))
+    client = _FakeClient(validate_error=_SessionExpiredError("expired"))
 
     authenticate(client, Credentials("user", "pass"), session_path)
 
@@ -125,7 +131,7 @@ def test_b_07_login_failure_returns_auth_error(tmp_path: Path) -> None:
     from instagram_photo_collector.auth import AuthError, authenticate
     from instagram_photo_collector.config import Credentials
 
-    client = _FakeClient(login_error=_BadLogin("bad password"))
+    client = _FakeClient(login_error=_BadLoginError("bad password"))
 
     with pytest.raises(AuthError, match="authentication failed"):
         authenticate(client, Credentials("user", "wrong"), tmp_path / "session.json")
@@ -135,8 +141,7 @@ def test_b_08_two_factor_challenge_is_explicit(tmp_path: Path) -> None:
     from instagram_photo_collector.auth import AuthError, authenticate
     from instagram_photo_collector.config import Credentials
 
-    client = _FakeClient(login_error=_TwoFactorRequired("2fa"))
+    client = _FakeClient(login_error=_TwoFactorRequiredError("2fa"))
 
     with pytest.raises(AuthError, match="2FA"):
         authenticate(client, Credentials("user", "pass"), tmp_path / "session.json")
-

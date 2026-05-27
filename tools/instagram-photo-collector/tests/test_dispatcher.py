@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import subprocess
-
-from conftest import REPO_ROOT
+from pathlib import Path
 
 
 def test_i_01_dispatcher_lists_instagram_photo_collector() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+
     result = subprocess.run(
         ["./tools.py"],
-        cwd=REPO_ROOT,
+        cwd=repo_root,
         check=False,
         capture_output=True,
         text=True,
@@ -16,4 +17,3 @@ def test_i_01_dispatcher_lists_instagram_photo_collector() -> None:
 
     assert result.returncode == 0
     assert "instagram-photo-collector" in result.stdout
-

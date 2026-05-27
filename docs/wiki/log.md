@@ -9,3 +9,7 @@
 - 상세 규칙: `CLAUDE.md`와 `AGENTS.md`의 `Knowledge Wiki - docs/wiki/` 섹션을 따른다.
 
 형식: `## [YYYY-MM-DD] {ingest|query|lint} | {제목}`
+
+## [2026-05-27] ingest | 인스타그램 사진 수집기 골격
+
+- `entities/instagram-photo-collector.md` 를 추가해 도구 목적과 초기 CLI 계약을 기록했다.

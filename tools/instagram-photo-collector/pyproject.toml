@@ -1,0 +1,29 @@
+[project]
+name = "instagram-photo-collector"
+version = "0.1.0"
+description = "Collect Instagram photos for a target account and date range."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "instagrapi==2.7.12",
+    "python-dotenv>=1.0,<2",
+    "requests>=2.32,<3",
+]
+
+[project.scripts]
+instagram-photo-collector = "instagram_photo_collector.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-mock",
+    "responses",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+extend = "../../ruff.toml"

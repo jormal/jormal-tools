@@ -5,7 +5,7 @@
 
 ## Entities
 
-_아직 항목이 없습니다._
+- [인스타그램 사진 수집기](kb/entities/instagram-photo-collector.md) - 인스타그램 계정의 기간별 사진을 시간순 파일명으로 저장하는 CLI 도구.
 
 ## Concepts
 

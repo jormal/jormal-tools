@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -8,7 +8,7 @@ import responses
 
 
 def _dt(day: int) -> datetime:
-    return datetime(2026, 5, day, 12, 30, 5, tzinfo=timezone.utc)
+    return datetime(2026, 5, day, 12, 30, 5, tzinfo=UTC)
 
 
 def test_f_01_filename_matches_expected_pattern() -> None:
@@ -222,7 +222,9 @@ def test_h_04_partial_failure_preserves_successes_and_errors() -> None:
     assert exc_info.value.failed_count == 1
 
 
-def test_h_05_successful_fallback_does_not_leak_traceback(capsys: pytest.CaptureFixture) -> None:
+def test_h_05_successful_fallback_does_not_leak_traceback(
+    capsys: pytest.CaptureFixture,
+) -> None:
     import sys
 
     from instagram_photo_collector.retry import suppress_successful_stderr
@@ -233,4 +235,3 @@ def test_h_05_successful_fallback_does_not_leak_traceback(capsys: pytest.Capture
 
     assert suppress_successful_stderr(operation) == "ok"
     assert "Traceback" not in capsys.readouterr().err
-

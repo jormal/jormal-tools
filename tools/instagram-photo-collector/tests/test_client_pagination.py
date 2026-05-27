@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
 
 def _dt(day: int) -> datetime:
-    return datetime(2026, 5, day, tzinfo=timezone.utc)
+    return datetime(2026, 5, day, tzinfo=UTC)
 
 
 def _media(
@@ -48,7 +48,10 @@ class _LookupClient:
 
 
 def test_c_01_missing_account_fails() -> None:
-    from instagram_photo_collector.client import AccountLookupError, InstagramClientAdapter
+    from instagram_photo_collector.client import (
+        AccountLookupError,
+        InstagramClientAdapter,
+    )
 
     client = _LookupClient(error=LookupError("missing"))
 
@@ -57,9 +60,17 @@ def test_c_01_missing_account_fails() -> None:
 
 
 def test_c_02_private_unfollowed_account_fails() -> None:
-    from instagram_photo_collector.client import AccountLookupError, InstagramClientAdapter
+    from instagram_photo_collector.client import (
+        AccountLookupError,
+        InstagramClientAdapter,
+    )
 
-    result = SimpleNamespace(pk="123", username="private", is_private=True, following=False)
+    result = SimpleNamespace(
+        pk="123",
+        username="private",
+        is_private=True,
+        following=False,
+    )
 
     with pytest.raises(AccountLookupError, match="access"):
         InstagramClientAdapter(_LookupClient(result=result)).lookup_user("private")
@@ -68,9 +79,15 @@ def test_c_02_private_unfollowed_account_fails() -> None:
 def test_c_03_private_followed_account_succeeds() -> None:
     from instagram_photo_collector.client import InstagramClientAdapter
 
-    result = SimpleNamespace(pk="123", username="private", is_private=True, following=True)
+    result = SimpleNamespace(
+        pk="123",
+        username="private",
+        is_private=True,
+        following=True,
+    )
 
-    profile = InstagramClientAdapter(_LookupClient(result=result)).lookup_user("private")
+    adapter = InstagramClientAdapter(_LookupClient(result=result))
+    profile = adapter.lookup_user("private")
 
     assert profile.user_id == "123"
     assert profile.username == "private"
@@ -92,7 +109,12 @@ class _PageClient:
         self.pages = pages
         self.calls: list[str] = []
 
-    def user_medias_paginated(self, user_id: str, amount: int = 33, end_cursor: str = ""):
+    def user_medias_paginated(
+        self,
+        user_id: str,
+        amount: int = 33,
+        end_cursor: str = "",
+    ):
         self.calls.append(end_cursor)
         index = int(end_cursor or "0")
         next_index = index + 1
@@ -106,7 +128,7 @@ class _PageClient:
 def test_d_01_no_posts_in_range_returns_empty_scan() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(1, "old", 1, thumbnail_url="https://old") ]])
+    client = _PageClient([[_media(1, "old", 1, thumbnail_url="https://old")]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -117,7 +139,7 @@ def test_d_01_no_posts_in_range_returns_empty_scan() -> None:
 def test_d_02_one_post_in_range_is_collected() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(12, "one", 1, thumbnail_url="https://one") ]])
+    client = _PageClient([[_media(12, "one", 1, thumbnail_url="https://one")]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -144,7 +166,7 @@ def test_d_03_pagination_boundary_collects_all_without_duplicates() -> None:
 def test_d_04_from_boundary_is_included() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(10, "from", 1, thumbnail_url="https://from") ]])
+    client = _PageClient([[_media(10, "from", 1, thumbnail_url="https://from")]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -154,7 +176,7 @@ def test_d_04_from_boundary_is_included() -> None:
 def test_d_05_to_boundary_is_included() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(20, "to", 1, thumbnail_url="https://to") ]])
+    client = _PageClient([[_media(20, "to", 1, thumbnail_url="https://to")]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -183,7 +205,7 @@ def test_d_06_page_with_older_post_stops_before_next_api_call() -> None:
 def test_e_01_single_photo_creates_index_zero_candidate() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(12, "photo", 1, thumbnail_url="https://photo") ]])
+    client = _PageClient([[_media(12, "photo", 1, thumbnail_url="https://photo")]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -209,7 +231,7 @@ def test_e_02_carousel_photo_indexes_follow_original_order() -> None:
 def test_e_03_video_post_is_skipped_and_counted() -> None:
     from instagram_photo_collector.pagination import scan_media
 
-    client = _PageClient([[ _media(12, "video", 2) ]])
+    client = _PageClient([[_media(12, "video", 2)]])
 
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
@@ -276,4 +298,3 @@ def test_h_06_media_info_failure_does_not_block_required_path() -> None:
     result = scan_media(client, "123", _dt(10), _dt(20), "original")
 
     assert [candidate.url for candidate in result.candidates] == ["https://photo"]
-

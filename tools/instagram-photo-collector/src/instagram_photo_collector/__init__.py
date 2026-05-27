@@ -1,0 +1,1 @@
+"""Instagram photo collector tool."""

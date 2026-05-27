@@ -179,11 +179,11 @@ def test_a_14_empty_account_fails(tmp_path: Path) -> None:
 def test_i_02_dispatcher_help_outputs_tool_usage() -> None:
     import subprocess
 
-    from conftest import REPO_ROOT
+    repo_root = Path(__file__).resolve().parents[3]
 
     result = subprocess.run(
         ["./tools.py", "instagram-photo-collector", "--help"],
-        cwd=REPO_ROOT,
+        cwd=repo_root,
         check=False,
         capture_output=True,
         text=True,
@@ -191,4 +191,3 @@ def test_i_02_dispatcher_help_outputs_tool_usage() -> None:
 
     assert result.returncode == 0
     assert "--account" in result.stdout
-
