@@ -48,3 +48,11 @@ class SaveResult:
 class UserProfile:
     user_id: str
     username: str
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    posts_in_range: int = 0
+    candidates: list[DownloadCandidate] = field(default_factory=list)
+    skipped_videos: int = 0
+    warnings: list[str] = field(default_factory=list)
