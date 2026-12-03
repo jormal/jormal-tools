@@ -10,7 +10,9 @@
 - Whenever updating instructions, optimize `CLAUDE.md` and `AGENTS.md` by avoiding duplicate content and organizing the
   structure so it is easy to understand.
 - Do not add content that the user did not request.
-- Follow `docs/commit-convention.md` (Conventional Commits with directory-name scopes) when authoring commits.
+- Follow `docs/commit-convention.md` (Conventional Commits with directory-name scopes) when authoring commits and
+  pull requests. `main` accepts squash merges only: the PR title and description become the commit message, so write
+  both in English using `.github/pull_request_template.md`.
 
 ## Repository Layout
 
