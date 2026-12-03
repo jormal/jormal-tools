@@ -15,6 +15,7 @@
 
 - 제목 줄(`<type>(<scope>): <subject>`) 한 줄, 그다음 빈 줄, 본문, 빈 줄, 푸터 순서.
 - 커밋 메시지(제목·본문·푸터)는 모두 **영어**로 작성한다. 레포의 일반 규칙(`docs/` 바깥 콘텐츠는 영어)에 따른다.
+  예외: squash 커밋의 본문은 PR 설명에서 오므로 한국어로 써도 된다(아래 "Pull Request 와 병합").
 - 한 커밋은 한 가지 논리적 변경만 담는다. 무관한 변경은 분리한다.
 
 ## Type
@@ -125,8 +126,8 @@ squash 커밋은 PR 에서 만들어진다.
 따라서 PR 제목과 설명이 곧 `main` 에 남는 커밋 메시지다.
 
 - **PR 제목**: 커밋 제목 규칙을 그대로 따른다. 영어, `<type>(<scope>): <subject>`, 명령형, 72자 이내. 예: `feat(gmail-eml-migrator): add gmail eml migrator tool`
-- **PR 설명**: 영어로 쓴다. 커밋 본문이 되므로 HTML 주석이나 한국어 안내문을 남기지 않는다.
-  `.github/pull_request_template.md` 의 `Summary`, `Changes`, `Tests` 를 채우고, 끝에 푸터를 둔다.
+- **PR 설명**: 한국어로 쓴다. 커밋 본문이 되므로 HTML 주석 같은 안내문을 남기지 않는다.
+  `.github/pull_request_template.md` 의 `요약`, `변경 사항`, `테스트` 를 채우고, 끝에 푸터를 둔다. 푸터 키(`Refs:`, `Closes`)는 영어 그대로 둔다.
   - `Refs: ISSUE-NNN-NN`: 티켓이 있을 때
   - `Closes #N`: 병합 시 닫을 이슈
 - **브랜치 커밋**: 리뷰를 위해 티켓 순서대로 쌓는다. 순서는 티켓 문서(`docs(tickets)`) → 테스트 스위트(`test`) → 구현 계획의 Phase 순서(`feat` 등)이고, 각 커밋은 이 문서의 커밋 규칙을 따른다. 병합 후에는 squash 커밋 하나로 합쳐진다.
