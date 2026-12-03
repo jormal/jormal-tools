@@ -15,13 +15,17 @@ Work directory layout (--workdir, required; keep it outside any repository):
   verify                               read-only check of the journal against Gmail
 """
 
+import argparse
 import contextlib
 import csv
+import fcntl
 import hashlib
 import io
 import json
+import os
 import re
 import sqlite3
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -873,3 +877,177 @@ def verify(db, g, out=print):
     out(f"Gmail messages: {len(ids)} (trash {trash})")
     out(f"Journal check: {dict(res)}")
     return bad
+
+
+# ---------------------------------------------------------------- cli
+
+
+def connect(cred, token):
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
+
+    scope = ["https://www.googleapis.com/auth/gmail.modify"]
+    c = (
+        Credentials.from_authorized_user_file(token, scope)
+        if Path(token).exists()
+        else None
+    )
+    if not c or not c.valid:
+        if c and c.expired and c.refresh_token:
+            c.refresh(Request())
+        else:
+            c = InstalledAppFlow.from_client_secrets_file(cred, scope).run_local_server(
+                port=0
+            )
+        fd = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(c.to_json())
+    return Gmail(build("gmail", "v1", credentials=c, cache_discovery=False))
+
+
+def main(argv=None) -> int:
+    a = argparse.ArgumentParser(
+        prog="gmail-eml-migrator",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    a.add_argument("cmd", choices=["scan", "stats", "run", "verify"])
+    a.add_argument(
+        "--workdir",
+        type=Path,
+        required=True,
+        help="holds source/, state/, reports/ and OAuth files (personal data)",
+    )
+    a.add_argument(
+        "--source",
+        type=Path,
+        help="EML root with received/ and sent/ (default: WORKDIR/source)",
+    )
+    a.add_argument(
+        "--db", type=Path, help="state database (default: WORKDIR/state/migration.db)"
+    )
+    a.add_argument("--box", choices=list(BOXES))
+    a.add_argument("--limit", type=int)
+    a.add_argument(
+        "--apply", action="store_true", help="perform Gmail writes (default: dry run)"
+    )
+    a.add_argument(
+        "--trash-old",
+        action="store_true",
+        help="move verified old copies to Trash (needs --apply)",
+    )
+    a.add_argument(
+        "--both-to-sent",
+        action="store_true",
+        help="treat mail found in both received and sent as SENT",
+    )
+    a.add_argument(
+        "--recheck",
+        action="store_true",
+        help="re-decide DONE messages whose kept copy was not inserted by this tool",
+    )
+    a.add_argument(
+        "--report",
+        type=Path,
+        help="CSV report path (default: WORKDIR/reports/<time>-<box>-<mode>.csv)",
+    )
+    a.add_argument(
+        "--credentials",
+        type=Path,
+        help="OAuth client file (default: WORKDIR/credentials.json)",
+    )
+    a.add_argument(
+        "--token", type=Path, help="OAuth token file (default: WORKDIR/token.json)"
+    )
+    args = a.parse_args(argv)
+    w = args.workdir
+    args.source = args.source or w / "source"
+    args.db = args.db or w / "state" / "migration.db"
+    args.credentials = args.credentials or w / "credentials.json"
+    args.token = args.token or w / "token.json"
+    if args.trash_old and not args.apply:
+        a.error("--trash-old requires --apply")
+    if args.cmd == "run" and not args.box:
+        a.error("run needs --box received|sent")
+    if args.limit is not None and args.limit < 1:
+        a.error("--limit must be positive")
+
+    db = open_db(args.db)
+    lock = open(args.db.with_suffix(".lock"), "w")  # noqa: SIM115  held until exit
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another gmail-eml-migrator run is using this state db")
+
+    if args.cmd == "scan":
+        print(scan(db, args.source))
+        return 0
+    if args.cmd == "stats":
+        msgs = load_messages(db)
+        print(
+            "files:",
+            db.execute("SELECT COUNT(*) FROM files").fetchone()[0],
+            " unique messages:",
+            len(msgs),
+        )
+        print(
+            "by box/status:",
+            dict(Counter((m["box"], m["problem"] or "READY") for m in msgs)),
+        )
+        print("date fixed from Received:", sum(m["date_fixed"] for m in msgs))
+        print(
+            "journal:",
+            dict(
+                db.execute(
+                    "SELECT state, COUNT(*) FROM journal GROUP BY state"
+                ).fetchall()
+            ),
+        )
+        return 0
+
+    g = connect(str(args.credentials), str(args.token))
+    account = g.account()
+    print("Account:", account)
+    bound = db.execute("SELECT v FROM meta WHERE k='account'").fetchone()
+    if bound and bound[0] != account:
+        sys.exit(
+            f"state db belongs to {bound[0]}; refusing to run against another account"
+        )
+    if args.cmd == "verify":
+        return 1 if verify(db, g) else 0
+    if args.apply:
+        if input(f"Type {account} to authorize Gmail writes: ").strip() != account:
+            sys.exit("not authorized")
+        if (
+            args.trash_old
+            and input(
+                "Type TRASH to allow moving verified old copies to Trash: "
+            ).strip()
+            != "TRASH"
+        ):
+            sys.exit("not authorized")
+        db.execute("INSERT OR IGNORE INTO meta VALUES('account', ?)", (account,))
+        db.commit()
+    mode = "apply" if args.apply else "dry"
+    rp = (
+        args.report
+        or w / "reports" / f"{datetime.now():%Y%m%d-%H%M%S}-{args.box}-{mode}.csv"
+    )
+    rp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(rp, "a", newline="", encoding="utf-8-sig") as f:
+        stats = migrate(
+            db,
+            g,
+            args.box,
+            apply=args.apply,
+            trash_old=args.trash_old,
+            limit=args.limit,
+            both_to_sent=args.both_to_sent,
+            recheck=args.recheck,
+            report=f,
+        )
+    print("Summary:", dict(stats))
+    print("Report:", rp)
+    return 1 if stats["ERROR"] else 0
