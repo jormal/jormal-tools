@@ -7,12 +7,13 @@
 - Write all documents under `docs/` in Korean.
 - Write all content outside `docs/`, including `CLAUDE.md`, `AGENTS.md`, code comments, and instruction documents, in
   English.
+  Exception: `.github/pull_request_template.md` and pull request descriptions are written in Korean.
 - Whenever updating instructions, optimize `CLAUDE.md` and `AGENTS.md` by avoiding duplicate content and organizing the
   structure so it is easy to understand.
 - Do not add content that the user did not request.
 - Follow `docs/commit-convention.md` (Conventional Commits with directory-name scopes) when authoring commits and
-  pull requests. `main` accepts squash merges only: the PR title and description become the commit message, so write
-  both in English using `.github/pull_request_template.md`.
+  pull requests. `main` accepts squash merges only: the PR title and description become the commit message. Write the
+  PR title in English like a commit subject and the description in Korean using `.github/pull_request_template.md`.
 
 ## Repository Layout
 
