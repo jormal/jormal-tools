@@ -93,3 +93,9 @@ Pass the same `--both-to-sent` choice to every run.
   by an earlier run.
 - Gmail adds `SENT` by itself to inserted mail whose From is the account. Received
   mail tolerates that label. It cannot be removed.
+- Gmail replaces a malformed `Message-ID` (no angle brackets or no `@domain`) with
+  its own `<…@mail.gmail.com>` value on insert, and adds a `Received` header. Such
+  mail can no longer be found by its original Message-ID, so this tool leaves it
+  as `REVIEW_BAD_MESSAGE_ID`. To migrate it by hand, first search Gmail by sender
+  and date, insert it once, and compare content without the `Message-ID` header.
+  Never re-run that by-hand insert: it cannot detect the existing copy.
