@@ -23,6 +23,7 @@ import re
 import sqlite3
 import time
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
@@ -499,3 +500,83 @@ class Gmail:
             if e.resp.status == 404:
                 return None
             raise
+
+
+# ---------------------------------------------------------------- decision (pure)
+
+
+@dataclass
+class Plan:
+    action: str
+    keep: str = ""
+    old: list = field(default_factory=list)
+    labels: set = field(default_factory=set)  # labels the kept message must end with
+    detail: str = ""
+
+
+def box_rules(box):
+    """(label the kept copy needs, labels it must not have, labels Gmail may add).
+
+    Gmail labels an inserted message SENT when From is the account (e.g. mail a service
+    sent in the user's name). SENT can't be removed, so received mail
+    tolerates it; it must still be in INBOX with the right date and content.
+    """
+    if box == "sent":
+        return "SENT", {"INBOX"}, set()
+    return "INBOX", set(), {"SENT"}
+
+
+def make_plan(msg, box, hits, user_labels, prefer="", trusted=frozenset()):
+    """Decide what to do for one local message given its Gmail Message-ID hits."""
+    want, forbidden, tolerated = box_rules(box)
+    same, trashed = [], []
+    for h in hits:
+        if fingerprint(h["raw"])["sig"] != msg["sig"]:
+            return Plan(
+                "REVIEW_GMAIL_CONFLICT",
+                detail=f"same Message-ID, different content: {h['id']}",
+            )
+        if h["labels"] & PROTECTED:
+            return Plan(
+                "REVIEW_PROTECTED",
+                detail=f"{h['id']} in {sorted(h['labels'] & PROTECTED)}",
+            )
+        (trashed if "TRASH" in h["labels"] else same).append(h)
+    if not same:
+        if trashed:
+            return Plan(
+                "REVIEW_TRASHED",
+                detail="only copies are in Trash: "
+                + " ".join(h["id"] for h in trashed),
+            )
+        return Plan("NEW", labels={want})  # new mail is inserted as read
+    carry = set().union(*(h["labels"] for h in same))
+    allowed = user_labels | CARRY_SYSTEM | set(BOXES.values())
+    unsupported = {
+        x for x in carry if x not in allowed and not x.startswith("CATEGORY_")
+    }
+    if unsupported:
+        return Plan("REVIEW_UNSUPPORTED_LABELS", detail=str(sorted(unsupported)))
+    labels = (carry - forbidden - tolerated) | {want}
+    good = [
+        h
+        for h in same
+        if abs(h["internal"] - msg["stamp"]) <= DATE_TOLERANCE_MS
+        and (
+            h["id"] in trusted or h.get("dated", True)
+        )  # Gmail's shown date must match too
+        and (box != "sent" or "SENT" in h["labels"])
+    ]  # SENT can't be added later
+    if not good:
+        return Plan(
+            "REPAIR",
+            old=[h["id"] for h in same],
+            labels=labels,
+            detail="wrong date (API or Gmail display) or not SENT; re-insert",
+        )
+    keep = next((h for h in good if h["id"] == prefer), good[0])
+    old = [h["id"] for h in same if h is not keep]
+    fix = labels != keep["labels"] - tolerated
+    return Plan(
+        "FIX_LABELS" if fix else "EXISTING", keep=keep["id"], old=old, labels=labels
+    )
