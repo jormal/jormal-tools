@@ -343,8 +343,8 @@ class UncertainWriteError(Exception):
 
 COST = dict(
     list=5,
-    get=60,
-    meta=5,
+    get=60,  # format=raw
+    meta=20,  # format=metadata
     profile=1,
     labels=1,
     history=2,
@@ -908,6 +908,7 @@ def connect(cred, token):
 
 
 def main(argv=None) -> int:
+    sys.stdout.reconfigure(line_buffering=True)  # progress reaches log files promptly
     a = argparse.ArgumentParser(
         prog="gmail-eml-migrator",
         description=__doc__,
