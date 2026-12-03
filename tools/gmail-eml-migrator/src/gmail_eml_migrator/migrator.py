@@ -795,3 +795,81 @@ def migrate(
             out("Stopped on error in apply mode; check the report before resuming.")
             break
     return stats
+
+
+def verify(db, g, out=print):
+    """Read-only check of every finished journal entry against Gmail.
+
+    Each kept copy must exist with the right date (API and Gmail's shown date) and
+    labels, and only the expected number of live copies may exist. Returns the
+    number of problems.
+    """
+    msgs = {m["sig"]: m for m in load_messages(db)}
+    ids, page = [], None
+    while True:
+        r = g._call(
+            "list",
+            g.u.messages().list(
+                userId="me", maxResults=500, pageToken=page, includeSpamTrash=True
+            ),
+        )
+        ids += [x["id"] for x in r.get("messages", [])]
+        page = r.get("nextPageToken")
+        if not page:
+            break
+    meta = {}
+    for n, i in enumerate(ids, 1):
+        x = g._call(
+            "meta",
+            g.u.messages().get(
+                userId="me", id=i, format="metadata", metadataHeaders=["Message-ID"]
+            ),
+        )
+        mid = next(
+            (
+                h["value"]
+                for h in x["payload"].get("headers", [])
+                if h["name"].lower() == "message-id"
+            ),
+            "",
+        )
+        meta[i] = dict(
+            mid=_norm(mid),
+            labels=set(x.get("labelIds", [])),
+            internal=int(x["internalDate"]),
+        )
+        if n % 500 == 0:
+            out(f"  fetched {n}/{len(ids)}")
+    live = Counter(x["mid"] for x in meta.values() if "TRASH" not in x["labels"])
+    res, bad = Counter(), 0
+    for sig, state, gid, detail in db.execute(
+        "SELECT sig, state, gmail_id, detail FROM journal"
+    ):
+        m = msgs.get(sig)
+        if m is None or state not in ("DONE", "OLD_RETAINED"):
+            res["SKIPPED_" + (state or "EMPTY")] += 1
+            continue
+        want, forbidden, _ = box_rules(
+            "sent" if m["box"] in ("sent", "both") else "received"
+        )
+        x, p = meta.get(gid), []
+        if x is None:
+            p.append("missing")
+        else:
+            if abs(x["internal"] - m["stamp"]) > DATE_TOLERANCE_MS:
+                p.append("date")
+            if want not in x["labels"] or x["labels"] & forbidden:
+                p.append(f"labels={sorted(x['labels'])}")
+            if gid not in g.search(m["mid"], near=m["stamp"]):
+                p.append("shown_date")
+        expect = 1 + (len(detail.split()) if state == "OLD_RETAINED" else 0)
+        if live[m["mid"]] != expect:
+            p.append(f"copies={live[m['mid']]}/{expect}")
+        res["OK" if not p else "BAD"] += 1
+        if p:
+            bad += 1
+            out(f"BAD {m['mid']} {' '.join(p)}")
+    trash = sum("TRASH" in x["labels"] for x in meta.values())
+    out(f"Gmail messages: {len(ids)} (trash {trash})")
+    out(f"Journal check: {dict(res)}")
+    return bad
