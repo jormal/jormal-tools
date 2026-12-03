@@ -343,8 +343,8 @@ class UncertainWriteError(Exception):
 
 COST = dict(
     list=5,
-    get=60,
-    meta=5,
+    get=60,  # format=raw
+    meta=20,  # format=metadata
     profile=1,
     labels=1,
     history=2,
