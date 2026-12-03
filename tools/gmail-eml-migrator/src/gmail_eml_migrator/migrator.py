@@ -19,7 +19,9 @@ import contextlib
 import hashlib
 import json
 import re
+import sqlite3
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
@@ -189,3 +191,136 @@ def _fingerprint(raw):
         ).encode()
     ).hexdigest()
     return dict(mid=mid, stamp=stamp, sig=sig, problem=problem)
+
+
+# ---------------------------------------------------------------- state db
+
+
+def open_db(path):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS files(
+        path TEXT PRIMARY KEY, box TEXT, size INT, mtime_ns INT, mid TEXT,
+        stamp INT, sig TEXT, problem TEXT, date_fixed INT DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS journal(
+        sig TEXT PRIMARY KEY, state TEXT, gmail_id TEXT, history_id TEXT,
+        action TEXT, detail TEXT, updated TEXT);""")
+    if "date_fixed" not in {r[1] for r in db.execute("PRAGMA table_info(files)")}:
+        db.execute("ALTER TABLE files ADD COLUMN date_fixed INT DEFAULT 0")
+    if not db.execute(
+        "SELECT name FROM sqlite_master WHERE name='inserted'"
+    ).fetchone():
+        # Gmail ids this tool inserted (dateHeader => right date even before search
+        # indexes them). Backfill from older runs: NEW / REPAIR journal ids are ours.
+        db.execute("CREATE TABLE inserted(gmail_id TEXT PRIMARY KEY)")
+        db.execute(
+            "INSERT OR IGNORE INTO inserted SELECT gmail_id FROM journal "
+            "WHERE action IN ('NEW','REPAIR') AND gmail_id != ''"
+        )
+        db.commit()
+    return db
+
+
+def journal(db, sig):
+    r = db.execute(
+        "SELECT state, gmail_id, history_id FROM journal WHERE sig=?", (sig,)
+    ).fetchone()
+    return (
+        dict(zip(("state", "gmail_id", "history_id"), r, strict=False))
+        if r
+        else dict(state="", gmail_id="", history_id="")
+    )
+
+
+def set_journal(db, sig, **kw):
+    cur = journal(db, sig)
+    cur.update(kw)
+    db.execute(
+        "INSERT OR REPLACE INTO journal VALUES(?,?,?,?,?,?,?)",
+        (
+            sig,
+            cur["state"],
+            cur["gmail_id"],
+            cur["history_id"],
+            kw.get("action", ""),
+            kw.get("detail", ""),
+            datetime.now(UTC).isoformat(),
+        ),
+    )
+    db.commit()  # journal is the crash-safety record: commit every change
+
+
+def scan(db, source):
+    """Index source/{received,sent}/**/*.eml. Originals are only read.
+
+    Unchanged files (same size and mtime) are not parsed again.
+    """
+    seen, parsed = set(), 0
+    fresh = db.execute("SELECT v FROM meta WHERE k='fp_version'").fetchone() == (
+        FP_VERSION,
+    )
+    for box in BOXES:
+        for p in sorted((source / box).rglob("*")):
+            if not p.is_file() or p.suffix.lower() != ".eml":
+                continue
+            key, st = str(p), p.stat()
+            seen.add(key)
+            if fresh and db.execute(
+                "SELECT size, mtime_ns FROM files WHERE path=?", (key,)
+            ).fetchone() == (st.st_size, st.st_mtime_ns):
+                continue
+            fp = fingerprint(p.read_bytes())
+            db.execute(
+                "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    key,
+                    box,
+                    st.st_size,
+                    st.st_mtime_ns,
+                    fp["mid"],
+                    fp["stamp"],
+                    fp["sig"],
+                    fp["problem"],
+                    int(fp["date_fixed"]),
+                ),
+            )
+            parsed += 1
+            if parsed % 500 == 0:
+                db.commit()
+                print(f"  scanned {parsed} ...", flush=True)
+    gone = [r[0] for r in db.execute("SELECT path FROM files") if r[0] not in seen]
+    db.executemany("DELETE FROM files WHERE path=?", [(g,) for g in gone])
+    db.execute("INSERT OR REPLACE INTO meta VALUES('fp_version', ?)", (FP_VERSION,))
+    db.commit()
+    return dict(files=len(seen), parsed=parsed, removed=len(gone))
+
+
+def load_messages(db):
+    """Group files by content signature -> one entry per unique message."""
+    msgs = {}
+    for sig, mid, stamp, problem, box, path, fixed in db.execute(
+        "SELECT sig, mid, stamp, problem, box, path, date_fixed"
+        " FROM files ORDER BY path"
+    ):
+        x = msgs.setdefault(
+            sig,
+            dict(
+                sig=sig,
+                mid=mid,
+                stamp=stamp,
+                problem=problem,
+                boxes=set(),
+                paths=[],
+                date_fixed=bool(fixed),
+            ),
+        )
+        x["boxes"].add(box)
+        x["paths"].append(path)
+    per_mid = Counter(x["mid"] for x in msgs.values() if x["mid"])
+    for x in msgs.values():
+        if not x["problem"] and per_mid[x["mid"]] > 1:
+            x["problem"] = "REVIEW_LOCAL_CONFLICT"  # same Message-ID, different content
+        x["box"] = "both" if len(x["boxes"]) > 1 else next(iter(x["boxes"]))
+    return list(msgs.values())
