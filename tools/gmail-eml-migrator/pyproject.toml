@@ -1,0 +1,28 @@
+[project]
+name = "gmail-eml-migrator"
+version = "0.1.0"
+description = "Migrate local EML files into Gmail with original dates and without duplicates."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "google-api-python-client>=2.150,<3",
+    "google-auth>=2.30,<3",
+    "google-auth-httplib2>=0.2,<1",
+    "google-auth-oauthlib>=1.2,<2",
+]
+
+[project.scripts]
+gmail-eml-migrator = "gmail_eml_migrator.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+extend = "../../ruff.toml"

@@ -111,6 +111,25 @@ chore(repo): tighten gitignore for JetBrains and VS Code
 build(my-tool): bump version to 0.2.0
 ```
 
+## Pull Request 와 병합
+
+`main` 에는 **squash merge** 로만 병합한다. 레포 설정에서 merge commit 과 rebase merge 는 꺼져 있고, 병합된 브랜치는 자동으로 삭제된다.
+
+squash 커밋은 PR 에서 만들어진다.
+
+| squash 커밋 | 출처 |
+| ----------- | ---- |
+| 제목        | PR 제목 |
+| 본문        | 브랜치 커밋 메시지 목록 |
+
+따라서 PR 제목과 브랜치의 각 커밋 메시지가 `main` 에 남는다. PR 설명은 커밋 메시지에 들어가지 않는다.
+
+- **PR 제목**: 커밋 제목 규칙을 그대로 따른다. 영어, `<type>(<scope>): <subject>`, 명령형, 72자 이내. 예: `feat(gmail-eml-migrator): add gmail eml migrator tool`
+- **PR 설명**: 한국어로 쓴다. `.github/pull_request_template.md` 의 `요약`, `변경 사항`, `테스트` 를 채우고, 끝에 푸터를 둔다. 푸터 키(`Refs:`, `Closes`)는 영어 그대로 둔다.
+  - `Refs: ISSUE-NNN-NN`: 티켓이 있을 때
+  - `Closes #N`: 병합 시 닫을 이슈
+- **브랜치 커밋**: 리뷰를 위해 티켓 순서대로 쌓는다. 순서는 티켓 문서(`docs(tickets)`) → 테스트 스위트(`test`) → 구현 계획의 Phase 순서(`feat` 등)이고, 각 커밋은 이 문서의 커밋 규칙을 따른다. 병합하면 squash 커밋 하나로 합쳐지고, 각 커밋 메시지는 그 본문에 목록으로 남는다.
+
 ## 버전 관리와의 관계
 
 - 도구와 라이브러리는 각자 `pyproject.toml`의 `version` 으로 관리한다.
