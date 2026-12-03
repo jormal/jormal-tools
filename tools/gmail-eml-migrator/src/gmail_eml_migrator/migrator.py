@@ -17,6 +17,7 @@ Work directory layout (--workdir, required; keep it outside any repository):
 
 import contextlib
 import hashlib
+import io
 import json
 import re
 import sqlite3
@@ -324,3 +325,177 @@ def load_messages(db):
             x["problem"] = "REVIEW_LOCAL_CONFLICT"  # same Message-ID, different content
         x["box"] = "both" if len(x["boxes"]) > 1 else next(iter(x["boxes"]))
     return list(msgs.values())
+
+
+# ---------------------------------------------------------------- gmail
+
+
+class UncertainWriteError(Exception):
+    """A write whose outcome is unknown: check Gmail before retrying."""
+
+
+COST = dict(
+    list=5,
+    get=60,
+    meta=5,
+    profile=1,
+    labels=1,
+    history=2,
+    insert=25,
+    modify=5,
+    trash=20,
+)  # quota units
+
+
+class Gmail:
+    """API client wrapper: quota pacing, read retries, write-outcome classification."""
+
+    def __init__(
+        self, service, units_per_sec=80
+    ):  # per-user limit is 6000 units/min (100/s)
+        self.u, self.rate, self.t = service.users(), units_per_sec, time.monotonic()
+
+    def _call(self, kind, req, write=False):
+        import httplib2
+        from googleapiclient.errors import HttpError
+
+        now = time.monotonic()
+        self.t = max(self.t, now) + COST[kind] / self.rate
+        if self.t - now > 1:
+            sleep(self.t - now - 1)
+        if not write:
+            return req.execute(num_retries=6)  # client retries 429/5xx with backoff
+        for attempt in range(5):
+            try:
+                return req.execute(num_retries=0)
+            except HttpError as e:
+                s = e.resp.status
+                if s == 429 or (s == 403 and b"ateLimit" in (e.content or b"")):
+                    sleep(5 * 2**attempt)  # rejected => not applied, safe to resend
+                    continue
+                if s >= 500:
+                    raise UncertainWriteError(f"HTTP {s}") from e
+                raise  # other 4xx: definitely not applied
+            except (OSError, httplib2.HttpLib2Error) as e:
+                raise UncertainWriteError(repr(e)) from e
+        raise UncertainWriteError("rate limited repeatedly")
+
+    def account(self):
+        return self._call("profile", self.u.getProfile(userId="me"))["emailAddress"]
+
+    def history_id(self):
+        return self._call("profile", self.u.getProfile(userId="me"))["historyId"]
+
+    def user_labels(self):
+        return {
+            x["id"]
+            for x in self._call("labels", self.u.labels().list(userId="me"))["labels"]
+            if x["type"] == "user"
+        }
+
+    def search(self, mid, near=None):
+        """Ids with this Message-ID; with near (ms), only those dated within 2 days.
+
+        Gmail's search/display date can differ from the API internalDate: IMAP uploads
+        (e.g. Thunderbird) report the right internalDate but show/search as the upload
+        day.
+        """
+        q = "rfc822msgid:" + mid.strip("<>")
+        if near is not None:
+            d = datetime.fromtimestamp(near / 1000, UTC)
+            lo, hi = d - timedelta(days=2), d + timedelta(days=2)
+            q += f" after:{lo:%Y/%m/%d} before:{hi:%Y/%m/%d}"
+        out, page = [], None
+        while True:
+            r = self._call(
+                "list",
+                self.u.messages().list(
+                    userId="me",
+                    q=q,
+                    includeSpamTrash=True,
+                    maxResults=500,
+                    pageToken=page,
+                ),
+            )
+            out += [x["id"] for x in r.get("messages", [])]
+            page = r.get("nextPageToken")
+            if not page:
+                return out
+
+    def get(self, mid_):
+        import base64
+
+        from googleapiclient.errors import HttpError
+
+        try:
+            x = self._call(
+                "get", self.u.messages().get(userId="me", id=mid_, format="raw")
+            )
+        except HttpError as e:
+            if e.resp.status == 404:
+                return None
+            raise
+        raw = base64.urlsafe_b64decode(x["raw"] + "=" * (-len(x["raw"]) % 4))
+        return dict(
+            id=x["id"],
+            labels=set(x.get("labelIds", [])),
+            internal=int(x["internalDate"]),
+            raw=raw,
+        )
+
+    def insert(self, raw, labels):
+        from googleapiclient.http import MediaIoBaseUpload
+
+        media = MediaIoBaseUpload(
+            io.BytesIO(raw), mimetype="message/rfc822", resumable=True
+        )  # >5MB safe
+        return self._call(
+            "insert",
+            self.u.messages().insert(
+                userId="me",
+                internalDateSource="dateHeader",
+                body={"labelIds": sorted(labels)},
+                media_body=media,
+            ),
+            True,
+        )["id"]
+
+    def modify(self, id_, add, remove):
+        self._call(
+            "modify",
+            self.u.messages().modify(
+                userId="me",
+                id=id_,
+                body={"addLabelIds": sorted(add), "removeLabelIds": sorted(remove)},
+            ),
+            True,
+        )
+
+    def trash(self, id_):
+        self._call("trash", self.u.messages().trash(userId="me", id=id_), True)
+
+    def added_since(self, history_id):
+        """Message ids added since history_id, or None if that history expired."""
+        from googleapiclient.errors import HttpError
+
+        out, page = [], None
+        try:
+            while True:
+                r = self._call(
+                    "history",
+                    self.u.history().list(
+                        userId="me",
+                        startHistoryId=history_id,
+                        historyTypes="messageAdded",
+                        pageToken=page,
+                    ),
+                )
+                for h in r.get("history", []):
+                    out += [a["message"]["id"] for a in h.get("messagesAdded", [])]
+                page = r.get("nextPageToken")
+                if not page:
+                    return out
+        except HttpError as e:
+            if e.resp.status == 404:
+                return None
+            raise
