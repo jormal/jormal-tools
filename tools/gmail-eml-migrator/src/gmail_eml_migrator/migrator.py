@@ -16,6 +16,7 @@ Work directory layout (--workdir, required; keep it outside any repository):
 """
 
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -28,6 +29,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from email.utils import format_datetime, parsedate_to_datetime, parsedate_tz
+from pathlib import Path
 
 BOXES = {"received": "INBOX", "sent": "SENT"}
 CARRY_SYSTEM = {"UNREAD", "STARRED", "IMPORTANT"}  # kept from old copies on re-insert
@@ -580,3 +582,216 @@ def make_plan(msg, box, hits, user_labels, prefer="", trusted=frozenset()):
     return Plan(
         "FIX_LABELS" if fix else "EXISTING", keep=keep["id"], old=old, labels=labels
     )
+
+
+# ---------------------------------------------------------------- execution
+
+
+def find_inserted(g, history_id, sig):
+    ids = g.added_since(history_id)
+    if ids is None:
+        raise UncertainWriteError(
+            "history expired; cannot tell whether insert happened"
+        )
+    for i in dict.fromkeys(ids):
+        h = g.get(i)
+        if h and fingerprint(h["raw"])["sig"] == sig:
+            return i
+    return ""
+
+
+def insert_once(g, db, msg, raw, labels):
+    """Insert so a lost response never causes a second copy.
+
+    Journal first; on an uncertain outcome check history before trying again.
+    """
+    hid = g.history_id()
+    set_journal(db, msg["sig"], state="INSERTING", history_id=hid)
+    for attempt in range(3):
+        try:
+            nid = g.insert(raw, labels)
+            break
+        except UncertainWriteError:
+            sleep(10 * (attempt + 1))  # give history time to show a committed insert
+            nid = find_inserted(g, hid, msg["sig"])
+            if nid:
+                break
+        except Exception:
+            set_journal(
+                db, msg["sig"], state=""
+            )  # definite rejection: nothing was inserted
+            raise
+    else:
+        raise UncertainWriteError(
+            "insert failed 3 times"
+        )  # journal stays INSERTING -> recovered next run
+    db.execute("INSERT OR IGNORE INTO inserted VALUES(?)", (nid,))
+    set_journal(db, msg["sig"], state="INSERTED", gmail_id=nid)
+    return nid
+
+
+def execute(g, db, msg, box, p, raw, trash_old):
+    _want, forbidden, tolerated = box_rules(box)
+    if p.action in ("NEW", "REPAIR"):
+        p.keep = insert_once(g, db, msg, raw, p.labels)
+    h = g.get(p.keep)
+    if h is None:
+        raise RuntimeError(f"kept message {p.keep} not found")
+    add, remove = p.labels - h["labels"], h["labels"] - p.labels - tolerated - {"SENT"}
+    if "SENT" in add or "SENT" in remove:
+        raise RuntimeError(
+            f"SENT label not as expected on {p.keep}; old mail untouched"
+        )
+    if add or remove:
+        g.modify(p.keep, add, remove)
+        h = g.get(p.keep)
+    if (
+        fingerprint(h["raw"])["sig"] != msg["sig"]
+        or abs(h["internal"] - msg["stamp"]) > DATE_TOLERANCE_MS
+        or h["labels"] - tolerated != p.labels
+    ):
+        raise RuntimeError(
+            f"verification failed for {p.keep} (labels {sorted(h['labels'])});"
+            " old mail untouched"
+        )
+    set_journal(db, msg["sig"], state="VERIFIED", gmail_id=p.keep, action=p.action)
+    if p.old and not trash_old:
+        set_journal(
+            db,
+            msg["sig"],
+            state="OLD_RETAINED",
+            action=p.action,
+            detail=" ".join(p.old),
+        )
+        return p.action + "_OLD_RETAINED"
+    for i in p.old:
+        f = g.get(i)
+        if f is None or "TRASH" in f["labels"]:
+            continue
+        if (
+            fingerprint(f["raw"])["sig"] != msg["sig"]
+            or f["labels"] & PROTECTED
+            or not (f["labels"] - forbidden - tolerated) <= h["labels"]
+        ):
+            raise RuntimeError(
+                f"old copy {i} changed or has labels the kept copy lacks;"
+                " cleanup stopped"
+            )
+        g.trash(i)
+    set_journal(db, msg["sig"], state="DONE", gmail_id=p.keep, action=p.action)
+    return p.action + ("_CLEANED" if p.old else "")
+
+
+def migrate(
+    db,
+    g,
+    box,
+    *,
+    apply=False,
+    trash_old=False,
+    limit=None,
+    both_to_sent=False,
+    recheck=False,
+    report=None,
+    out=print,
+):
+    user_labels = g.user_labels()
+    trusted = {r[0] for r in db.execute("SELECT gmail_id FROM inserted")}
+    picked = []
+    for m in load_messages(db):
+        if m["box"] == box or (
+            m["box"] == "both" and (box == "sent" or not both_to_sent)
+        ):
+            picked.append(m)
+    picked.sort(key=lambda m: m["paths"][0])
+    stats, done = Counter(), 0
+    w = csv.writer(report) if report else None
+    if w and report.tell() == 0:
+        w.writerow(
+            [
+                "mode",
+                "box",
+                "result",
+                "message_id",
+                "files",
+                "path",
+                "kept_id",
+                "old_ids",
+                "detail",
+            ]
+        )
+    for n, m in enumerate(picked, 1):
+        j = journal(db, m["sig"])
+        result, p, detail = "", Plan(""), ""
+        if recheck and j["state"] == "DONE" and j["gmail_id"] not in trusted:
+            pass  # kept a copy we didn't insert: decide again (IMAP display-date issue)
+        elif j["state"] == "DONE" or (j["state"] == "OLD_RETAINED" and not trash_old):
+            stats["SKIP_" + j["state"]] += 1
+            continue
+        if m["problem"]:
+            result = m["problem"]
+        elif m["box"] == "both" and not both_to_sent:
+            result = "REVIEW_BOTH_MAILBOXES"
+        else:
+            if limit and done >= limit:
+                break
+            done += 1
+            try:
+                if (
+                    j["state"] == "INSERTING"
+                ):  # previous run died mid-insert: find out what happened
+                    nid = find_inserted(g, j["history_id"], m["sig"])
+                    set_journal(
+                        db,
+                        m["sig"],
+                        state="INSERTED" if nid else "",
+                        gmail_id=nid or j["gmail_id"],
+                    )
+                    j = journal(db, m["sig"])
+                ids = dict.fromkeys(
+                    g.search(m["mid"]) + ([j["gmail_id"]] if j["gmail_id"] else [])
+                )
+                hits = [h for h in map(g.get, ids) if h]
+                dated = set(g.search(m["mid"], near=m["stamp"])) if hits else set()
+                for h in hits:
+                    h["dated"] = h["id"] in dated
+                p = make_plan(
+                    m, box, hits, user_labels, prefer=j["gmail_id"], trusted=trusted
+                )
+                result, detail = (
+                    p.action,
+                    (p.detail + " DATE_FIXED_FROM_RECEIVED").strip()
+                    if m["date_fixed"]
+                    else p.detail,
+                )
+                if apply and not result.startswith("REVIEW"):
+                    raw = upload_bytes(Path(m["paths"][0]).read_bytes())
+                    if fingerprint(raw)["sig"] != m["sig"]:
+                        raise RuntimeError(
+                            "local file changed since scan; run scan again"
+                        )
+                    result = execute(g, db, m, box, p, raw, trash_old)
+            except Exception as e:
+                result, detail = "ERROR", f"{type(e).__name__}: {e}"
+                set_journal(db, m["sig"], action="ERROR", detail=detail)
+        stats[result] += 1
+        if w:
+            w.writerow(
+                [
+                    "APPLY" if apply else "DRY",
+                    box,
+                    result,
+                    m["mid"],
+                    len(m["paths"]),
+                    m["paths"][0],
+                    p.keep,
+                    " ".join(p.old),
+                    detail,
+                ]
+            )
+            report.flush()
+        out(f"[{n}/{len(picked)}] {result} {m['mid']} {detail}")
+        if result == "ERROR" and apply:
+            out("Stopped on error in apply mode; check the report before resuming.")
+            break
+    return stats
