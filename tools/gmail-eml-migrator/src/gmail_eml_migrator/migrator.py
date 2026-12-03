@@ -908,6 +908,7 @@ def connect(cred, token):
 
 
 def main(argv=None) -> int:
+    sys.stdout.reconfigure(line_buffering=True)  # progress reaches log files promptly
     a = argparse.ArgumentParser(
         prog="gmail-eml-migrator",
         description=__doc__,
